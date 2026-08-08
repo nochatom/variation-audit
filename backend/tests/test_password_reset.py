@@ -169,3 +169,50 @@ def test_reset_password_endpoint_success_204():
         "/auth/reset-password", json={"token": raw, "new_password": "newpassword123"}
     )
     assert resp.status_code == 204
+
+
+def test_prior_tokens_invalidated_on_new_request():
+    user_id = uuid.uuid4()
+    user = User(id=user_id, email="user@example.com", password_hash="hash", is_active=True)
+
+    # Create an existing active token row
+    existing_token = _make_token_row(user_id, secret="prior_secret")
+    assert existing_token.expires_at > _now()
+
+    session = FakeSession(results=[
+        FakeResult(scalar=user),  # _user_by_email
+        FakeResult(scalars=[existing_token]),  # prior_active query
+    ])
+
+    token = password_reset_service.create_reset_token(session, email="user@example.com", expire_minutes=60)
+    assert token is not None
+    assert existing_token.expires_at <= _now()
+    assert session.commits == 1
+
+
+def test_all_other_tokens_invalidated_on_reset():
+    user_id = uuid.uuid4()
+
+    # The token being used for the reset
+    row = _make_token_row(user_id, secret="main_secret")
+
+    # Another active token for the same user
+    other_token = _make_token_row(user_id, secret="other_secret")
+    assert other_token.expires_at > _now()
+
+    user = User(id=user_id, email="user@example.com", password_hash="oldhash", is_active=True)
+
+    session = _MultiGetSession(
+        get_by_class={PasswordResetToken: row, User: user},
+        results=[
+            FakeResult(scalars=[other_token]),  # other_active query
+            FakeResult(scalars=[]),             # revoke_all's active-token lookup
+        ],
+    )
+    raw = password_reset_service._encode(row.id, "main_secret")
+
+    returned_user = password_reset_service.reset_password(session, raw_token=raw, new_password="newpassword123")
+
+    assert returned_user is user
+    assert row.used_at is not None
+    assert other_token.expires_at <= _now()

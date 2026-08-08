@@ -67,6 +67,17 @@ def create_reset_token(session: Session, *, email: str, expire_minutes: int) -> 
         session.commit()   # same commit round trip as the exists path
         return None
 
+    # Invalidate all prior active/outstanding password reset tokens for the user
+    prior_active = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > _now(),
+        )
+    ).scalars().all()
+    for t in prior_active:
+        t.expires_at = _now()
+
     token = PasswordResetToken(
         id=uuid.uuid4(), user_id=user.id, token_hash=token_hash,
         expires_at=_now() + timedelta(minutes=expire_minutes),
@@ -100,6 +111,19 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
 
     user.password_hash = hash_password(new_password)
     row.used_at = _now()
+
+    # Invalidate all other active reset tokens for the user
+    other_active = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != row.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > _now(),
+        )
+    ).scalars().all()
+    for t in other_active:
+        t.expires_at = _now()
+
     session.commit()
 
     refresh_tokens.revoke_all(session, user.id)
