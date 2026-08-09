@@ -57,7 +57,10 @@ def create_reset_token(session: Session, *, email: str, expire_minutes: int) -> 
     with a session.commit() (a DB round trip), so the account-exists path
     isn't distinguishable by the latency of work the not-found path skips.
     The only residual difference is the single-row INSERT itself flushing
-    inside the commit — sub-millisecond, well below network jitter."""
+    inside the commit — sub-millisecond, well below network jitter.
+
+    Security: Prior outstanding active reset tokens for this user are invalidated
+    upon requesting a new one (token single-use / limit concurrency of active reset tokens)."""
     user = _user_by_email(session, email)
 
     secret = secrets.token_urlsafe(32)
@@ -66,6 +69,17 @@ def create_reset_token(session: Session, *, email: str, expire_minutes: int) -> 
     if user is None:
         session.commit()   # same commit round trip as the exists path
         return None
+
+    # Invalidate all prior active reset tokens for this user
+    prior_tokens = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at >= _now()
+        )
+    ).scalars().all()
+    for pt in prior_tokens:
+        pt.expires_at = _now()  # Expire prior tokens
 
     token = PasswordResetToken(
         id=uuid.uuid4(), user_id=user.id, token_hash=token_hash,
@@ -80,7 +94,10 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
     """Verifies the token, sets the new password, marks the token used, and
     revokes every existing refresh token for the user (a password reset is a
     "kick everyone out" security event — matches refresh_tokens.py's own
-    reuse-detection precedent of revoking broadly rather than narrowly)."""
+    reuse-detection precedent of revoking broadly rather than narrowly).
+
+    Security: Invalidates all other outstanding active reset tokens for the user
+    to prevent further use once a successful reset is executed."""
     decoded = _decode(raw_token)
     if decoded is None:
         raise ResetTokenError("malformed reset token")
@@ -100,6 +117,19 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
 
     user.password_hash = hash_password(new_password)
     row.used_at = _now()
+
+    # Invalidate all other active reset tokens for this user
+    other_tokens = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != token_id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at >= _now()
+        )
+    ).scalars().all()
+    for ot in other_tokens:
+        ot.expires_at = _now()
+
     session.commit()
 
     refresh_tokens.revoke_all(session, user.id)

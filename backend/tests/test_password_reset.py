@@ -123,6 +123,45 @@ def test_reset_password_success_updates_password_and_revokes_sessions():
     assert verify_password("newpassword123", user.password_hash)
 
 
+def test_create_reset_token_invalidates_prior_tokens():
+    user = User(id=uuid.uuid4(), email="user@example.com", password_hash="hash", is_active=True)
+    prior_token = _make_token_row(user.id, secret="prior_secret")
+
+    # Mocking the session behavior to return the prior token and commit
+    session = FakeSession(results=[
+        FakeResult(scalar=user),  # for _user_by_email lookup
+        FakeResult(scalars=[prior_token]),  # for prior active token query
+    ])
+
+    assert prior_token.expires_at > _now()  # originally active
+
+    token = password_reset_service.create_reset_token(session, email="user@example.com", expire_minutes=60)
+    assert token is not None
+    assert prior_token.expires_at <= _now()  # should be expired now
+
+
+def test_reset_password_invalidates_other_tokens():
+    user_id = uuid.uuid4()
+    active_token = _make_token_row(user_id, secret="active")
+    other_token = _make_token_row(user_id, secret="other")
+    user = User(id=user_id, email="user@example.com", password_hash="oldhash", is_active=True)
+
+    session = _MultiGetSession(
+        get_by_class={PasswordResetToken: active_token, User: user},
+        results=[
+            FakeResult(scalars=[other_token]),  # for other outstanding active tokens query
+            FakeResult(scalars=[]),  # for revoke_all refresh token query
+        ],
+    )
+    raw = password_reset_service._encode(active_token.id, "active")
+
+    assert other_token.expires_at > _now()  # originally active
+
+    password_reset_service.reset_password(session, raw_token=raw, new_password="newpassword123")
+
+    assert other_token.expires_at <= _now()  # should be expired/invalidated now
+
+
 # -- endpoints ---------------------------------------------------------------
 def _client(session):
     def _db():
