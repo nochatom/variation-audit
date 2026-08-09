@@ -169,3 +169,52 @@ def test_reset_password_endpoint_success_204():
         "/auth/reset-password", json={"token": raw, "new_password": "newpassword123"}
     )
     assert resp.status_code == 204
+
+
+def test_create_reset_token_invalidates_prior_tokens():
+    # Setup user
+    user = User(id=uuid.uuid4(), email="user@example.com", password_hash="hash", is_active=True)
+
+    # Create an active/outstanding reset token
+    prior_token = _make_token_row(user.id, secret="prior-secret", expires_delta=timedelta(hours=1))
+
+    # Session returns user for create_reset_token lookup, and prior_token for active tokens query
+    session = FakeSession(
+        results=[
+            FakeResult(scalar=user),  # first query: lookup user by email
+            FakeResult(scalars=[prior_token]),  # second query: get prior active tokens
+        ]
+    )
+
+    # Create a new reset token
+    new_raw = password_reset_service.create_reset_token(session, email="user@example.com", expire_minutes=60)
+
+    assert new_raw is not None
+    # Prior token should be expired now (invalidated)
+    assert prior_token.expires_at <= _now()
+
+
+def test_reset_password_invalidates_other_tokens():
+    user_id = uuid.uuid4()
+    # The token being used
+    current_token_row = _make_token_row(user_id, secret="s3cr3t")
+
+    # Another active token
+    other_token_row = _make_token_row(user_id, secret="other-secret", expires_delta=timedelta(hours=1))
+
+    user = User(id=user_id, email="user@example.com", password_hash="oldhash", is_active=True)
+
+    session = _MultiGetSession(
+        get_by_class={PasswordResetToken: current_token_row, User: user},
+        results=[
+            FakeResult(scalars=[other_token_row]),  # query in reset_password to find other active tokens
+            FakeResult(scalars=[]),  # query inside refresh_tokens.revoke_all
+        ],
+    )
+    raw = password_reset_service._encode(current_token_row.id, "s3cr3t")
+
+    returned_user = password_reset_service.reset_password(session, raw_token=raw, new_password="newpassword123")
+
+    assert returned_user is user
+    # Other token should be expired now
+    assert other_token_row.expires_at <= _now()

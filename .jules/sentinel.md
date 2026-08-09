@@ -16,3 +16,8 @@ This journal contains only critical, unique security learnings from maintaining 
 **Vulnerability:** User enumeration via login timing attacks. If login queries for invalid/inactive/passwordless users return instantly while valid password-based login spends 90ms on bcrypt hashing, an attacker can determine registered emails.
 **Learning:** Returning early on missing, inactive, or passwordless users skips the expensive cryptographic verification, making login timing highly diagnostic of user existence.
 **Prevention:** Execute a dummy bcrypt verification against a pre-computed valid cost-10 hash whenever the user lookup fails, the user is inactive, or has no password hash, ensuring constant-time authentication across all branches.
+
+## 2026-08-09 - [Password Reset Token Lifetime Hardening]
+**Vulnerability:** Accumulating multiple outstanding password reset tokens increases the window of exposure if prior emails/tokens are intercepted or compromised. Furthermore, succeeding in a password reset while leaving other tokens active violates single-use security policies.
+**Learning:** Forcing immediate invalidation of prior outstanding reset tokens on new requests, and invalidating all other active tokens upon a successful reset, ensures strict single-use token semantics and minimizes attack surface.
+**Prevention:** Query and expire any pending reset tokens for the user during token creation and password reset execution before committing the transaction.
