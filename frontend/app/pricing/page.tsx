@@ -106,7 +106,11 @@ export default function PricingPage() {
               Start free on one project. Upgrade when the record shows it&apos;s worth it.
             </p>
 
-            <div className="mt-10 inline-flex items-center gap-1 rounded-pill border border-ip-line bg-ip-card p-1 text-[13px] font-semibold">
+            <div
+              role="group"
+              aria-label="Billing interval"
+              className="mt-10 inline-flex items-center gap-1 rounded-pill border border-ip-line bg-ip-card p-1 text-[13px] font-semibold"
+            >
               {/* Instant color-swap (not a sliding indicator): the two options
                   have very different widths, so a fixed 50% slider would
                   misalign. A crisp color change is the correct call here. */}
@@ -115,6 +119,7 @@ export default function PricingPage() {
                   interval === "monthly" ? "bg-ip-navy text-white" : "text-ip-ink-2 hover:text-ip-ink"
                 }`}
                 onClick={() => setInterval("monthly")}
+                aria-pressed={interval === "monthly"}
               >
                 Monthly
               </button>
@@ -123,6 +128,7 @@ export default function PricingPage() {
                   interval === "annual" ? "bg-ip-navy text-white" : "text-ip-ink-2 hover:text-ip-ink"
                 }`}
                 onClick={() => setInterval("annual")}
+                aria-pressed={interval === "annual"}
               >
                 Annual <span className={interval === "annual" ? "text-white/80" : "text-ip-recovery"}>· 2 months free</span>
               </button>
