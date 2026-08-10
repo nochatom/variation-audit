@@ -342,3 +342,26 @@ def test_configured_limits_use_valid_grammar():
     for value in (s.rate_limit_default, s.rate_limit_auth,
                   s.rate_limit_uploads, s.rate_limit_analysis):
         parse(value)  # raises ValueError on bad grammar
+
+
+def test_accept_invitation_rate_limited_after_5_attempts():
+    """Verify that accepting an invitation is protected by AUTH_RATE_LIMIT.
+    Since get_current_user dependency runs before the rate limiter,
+    we must override it to proceed to the route handler and count attempts."""
+    limiter.reset()
+    try:
+        user = User(id=uuid.uuid4(), email="invitee@firm.com", password_hash="x", is_active=True)
+        app.dependency_overrides[get_current_user] = lambda: user
+        # Return None for invitation check so it fails cleanly with 404
+        session = FakeSession(get_obj=None)
+        app.dependency_overrides[get_db] = lambda: session
+
+        client = TestClient(app)
+        responses = [client.post("/invitations/some-token-abc/accept") for _ in range(6)]
+        statuses = [r.status_code for r in responses]
+        assert statuses[:5] == [404, 404, 404, 404, 404]  # Invalid token returns 404
+        assert statuses[5] == 429                         # 6th request is rate-limited
+        assert "retry-after" in responses[5].headers
+    finally:
+        limiter.reset()
+        app.dependency_overrides.clear()
