@@ -16,3 +16,8 @@ This journal contains only critical, unique security learnings from maintaining 
 **Vulnerability:** User enumeration via login timing attacks. If login queries for invalid/inactive/passwordless users return instantly while valid password-based login spends 90ms on bcrypt hashing, an attacker can determine registered emails.
 **Learning:** Returning early on missing, inactive, or passwordless users skips the expensive cryptographic verification, making login timing highly diagnostic of user existence.
 **Prevention:** Execute a dummy bcrypt verification against a pre-computed valid cost-10 hash whenever the user lookup fails, the user is inactive, or has no password hash, ensuring constant-time authentication across all branches.
+
+## 2026-11-20 - [Sensitive Route Onboarding Rate Limiting]
+**Vulnerability:** Under-protected sensitive onboarding endpoints can be targets for brute-force and automated registration attacks. Specifically, the invitation acceptance endpoint (`/invitations/{token}/accept`) lacked rate limiting.
+**Learning:** In FastAPI/SlowAPI, route dependencies (such as `get_current_user`) execute prior to the rate limiter decorator wrapping the route. When implementing rate limits on authenticated routes, requests failing dependency checks do not count towards the rate limit, and testing must mock authentication dependencies to reach and verify the rate limit.
+**Prevention:** Decorate all public and sensitive onboarding routes with `@limiter.limit(AUTH_RATE_LIMIT)`. Ensure decorated route handlers accept `Request` and `Response` arguments to prevent thread-pool lookup issues with header-based rate limiting.
