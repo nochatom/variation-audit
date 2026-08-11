@@ -274,3 +274,31 @@ def test_jwt_secret_strength_validation(monkeypatch):
     assert settings.jwt_secret == "this-is-a-strong-jwt-secret-key-32-chars-long"
 
     get_settings.cache_clear()
+
+
+# --------------------------------------------------------------------------
+# invitation acceptance rate limiting
+# --------------------------------------------------------------------------
+def test_accept_invitation_endpoint_is_rate_limited():
+    from app.rate_limit import limiter
+
+    # Mock the current user dependency to bypass authenticated state checks.
+    # We must mock get_current_user because route dependencies execute before
+    # SlowAPI's limit decorators. An unauthenticated request would otherwise
+    # fail with 401/403 before the rate limiter registers the hit.
+    user = User(id=uuid.uuid4(), email="invitee@firm.com", password_hash="x", is_active=True)
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    limiter.reset()
+    client = TestClient(app)
+    statuses = []
+    token = str(uuid.uuid4())
+    try:
+        for _ in range(10):
+            # Send requests to the endpoint using a dummy invitation token
+            resp = client.post(f"/invitations/{token}/accept")
+            statuses.append(resp.status_code)
+        assert 429 in statuses, f"expected a 429 among {statuses} — accept invitation is not rate limited?"
+    finally:
+        app.dependency_overrides.clear()
+        limiter.reset()
