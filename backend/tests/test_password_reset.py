@@ -169,3 +169,59 @@ def test_reset_password_endpoint_success_204():
         "/auth/reset-password", json={"token": raw, "new_password": "newpassword123"}
     )
     assert resp.status_code == 204
+
+
+# -- security hardening tests ------------------------------------------------
+class StatementRecordingSession(_MultiGetSession):
+    """Extends _MultiGetSession to record executed statements for assertion."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.executed_statements = []
+
+    def execute(self, stmt):
+        self.executed_statements.append(stmt)
+        return super().execute(stmt)
+
+
+def test_create_reset_token_invalidates_prior_tokens():
+    """Verify that when a password reset token is requested, any prior active/outstanding
+    password reset tokens for the user are invalidated by setting their expires_at to _now()."""
+    user = User(id=uuid.uuid4(), email="user@example.com", password_hash="hash", is_active=True)
+    session = StatementRecordingSession(
+        get_by_class={User: user},
+        results=[FakeResult(scalar=user)]
+    )
+
+    token = password_reset_service.create_reset_token(session, email="user@example.com", expire_minutes=60)
+    assert token is not None
+
+    # Assert that an UPDATE statement on PasswordResetToken was executed
+    updates = [stmt for stmt in session.executed_statements if stmt.is_update]
+    assert len(updates) == 1
+    assert updates[0].table.name == "password_reset_tokens"
+
+
+def test_reset_password_invalidates_other_active_tokens():
+    """Verify that when password reset is successfully executed, all other active/outstanding
+    password reset tokens for the user are invalidated."""
+    user_id = uuid.uuid4()
+    row = _make_token_row(user_id, secret="s3cr3t")
+    user = User(id=user_id, email="user@example.com", password_hash="oldhash", is_active=True)
+
+    # Needs two FakeResult for the executing:
+    # 1. PasswordResetToken update
+    # 2. refresh_tokens.revoke_all select active refresh tokens
+    session = StatementRecordingSession(
+        get_by_class={PasswordResetToken: row, User: user},
+        results=[FakeResult(), FakeResult(scalars=[])],
+    )
+    raw = password_reset_service._encode(row.id, "s3cr3t")
+
+    returned_user = password_reset_service.reset_password(session, raw_token=raw, new_password="newpassword123")
+    assert returned_user is user
+
+    # Assert that an UPDATE statement on PasswordResetToken was executed
+    updates = [stmt for stmt in session.executed_statements if stmt.is_update]
+    assert len(updates) == 1
+    assert updates[0].table.name == "password_reset_tokens"

@@ -9,7 +9,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.auth import refresh_tokens
@@ -67,9 +67,24 @@ def create_reset_token(session: Session, *, email: str, expire_minutes: int) -> 
         session.commit()   # same commit round trip as the exists path
         return None
 
+    # SECURITY HARDENING: Invalidate any prior active/outstanding password reset
+    # tokens for this user. This prevents multiple reset links from remaining
+    # active simultaneously, reducing the window of opportunity for token theft
+    # or reuse.
+    now_time = _now()
+    session.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at >= now_time,
+        )
+        .values(expires_at=now_time)
+    )
+
     token = PasswordResetToken(
         id=uuid.uuid4(), user_id=user.id, token_hash=token_hash,
-        expires_at=_now() + timedelta(minutes=expire_minutes),
+        expires_at=now_time + timedelta(minutes=expire_minutes),
     )
     session.add(token)
     session.commit()
@@ -100,6 +115,22 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
 
     user.password_hash = hash_password(new_password)
     row.used_at = _now()
+
+    # SECURITY HARDENING: Invalidate all other active/outstanding password reset
+    # tokens for this user upon a successful reset. Once a password has been
+    # successfully updated, all prior pending reset requests must be invalidated
+    # to enforce strict single-use security across all generated reset tokens.
+    session.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.id != row.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at >= row.used_at,
+        )
+        .values(expires_at=row.used_at)
+    )
+
     session.commit()
 
     refresh_tokens.revoke_all(session, user.id)
