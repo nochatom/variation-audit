@@ -552,3 +552,36 @@ def test_register_via_invitation_endpoint_existing_email_409s():
         f"/invitations/{raw}/register", json={"password": "goodpassword1"},
     )
     assert resp.status_code == 409
+
+
+def test_accept_invitation_rate_limited_after_5_attempts():
+    """Verify that the accept_invitation endpoint enforces rate limiting."""
+    from app.rate_limit import limiter
+
+    limiter.reset()
+    try:
+        user = _user("invitee@firm.com")
+        row, raw = _fixture_invitation(email="invitee@firm.com")
+
+        # We need a FakeSession that can return None for _membership (meaning user is not a member yet).
+        # Since we make 6 requests, we provide 6 results to the FakeSession.
+        session = FakeSession(get_obj=row, results=[FakeResult(scalar=None) for _ in range(6)])
+
+        def _db():
+            yield session
+
+        app.dependency_overrides[get_db] = _db
+        app.dependency_overrides[get_current_user] = lambda: user
+
+        client = TestClient(app)
+        statuses = []
+        for _ in range(6):
+            resp = client.post(f"/invitations/{raw}/accept")
+            statuses.append(resp.status_code)
+
+        # The first succeeds (200). Subsequent attempts return 410 because the invitation
+        # has already been used. The 6th attempt is blocked by the rate limiter (429).
+        assert statuses == [200, 410, 410, 410, 410, 429]
+    finally:
+        limiter.reset()
+        app.dependency_overrides.clear()
