@@ -16,3 +16,8 @@ This journal contains only critical, unique security learnings from maintaining 
 **Vulnerability:** User enumeration via login timing attacks. If login queries for invalid/inactive/passwordless users return instantly while valid password-based login spends 90ms on bcrypt hashing, an attacker can determine registered emails.
 **Learning:** Returning early on missing, inactive, or passwordless users skips the expensive cryptographic verification, making login timing highly diagnostic of user existence.
 **Prevention:** Execute a dummy bcrypt verification against a pre-computed valid cost-10 hash whenever the user lookup fails, the user is inactive, or has no password hash, ensuring constant-time authentication across all branches.
+
+## 2026-11-15 - [Dependencies and SlowAPI Rate-Limiting Signature Contract]
+**Vulnerability:** Unprotected sensitive onboarding flow (e.g., token-based invitation acceptance `/invitations/{token}/accept`) allows brute-force token matching or invitation spam.
+**Learning:** Adding SlowAPI's `@limiter.limit` requires adding both `request: Request` and `response: Response` to the route signature to prevent ASGI/thread-pool exceptions. Furthermore, FastAPI executes route dependencies (like `get_current_user`) before SlowAPI decorators, which means testing rate limits requires mocking dependencies using `app.dependency_overrides` so the request bypasses/passes the dependencies first.
+**Prevention:** Always pair `@limiter.limit` on authenticated endpoints with `request: Request` and `response: Response` parameters, and mock dependencies in tests to verify rate limits in isolation.
