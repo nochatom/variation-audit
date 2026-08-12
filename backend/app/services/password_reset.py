@@ -67,6 +67,19 @@ def create_reset_token(session: Session, *, email: str, expire_minutes: int) -> 
         session.commit()   # same commit round trip as the exists path
         return None
 
+    # Security: Invalidate all outstanding prior active reset tokens for this user
+    # when a new token is requested. This prevents multiple reset links from being
+    # active at the same time.
+    active_tokens = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None)
+        )
+    ).scalars().all()
+    now = _now()
+    for t in active_tokens:
+        t.used_at = now
+
     token = PasswordResetToken(
         id=uuid.uuid4(), user_id=user.id, token_hash=token_hash,
         expires_at=_now() + timedelta(minutes=expire_minutes),
@@ -98,8 +111,23 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
     if user is None:
         raise ResetTokenError("account no longer exists")
 
+    now = _now()
     user.password_hash = hash_password(new_password)
-    row.used_at = _now()
+    row.used_at = now
+
+    # Security: Invalidate all other active reset tokens for this user upon a successful
+    # password reset. This prevents any other pending reset links from being abused
+    # to reset the password again.
+    other_active = session.execute(
+        select(PasswordResetToken).where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.id != row.id
+        )
+    ).scalars().all()
+    for t in other_active:
+        t.used_at = now
+
     session.commit()
 
     refresh_tokens.revoke_all(session, user.id)
