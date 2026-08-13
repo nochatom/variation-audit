@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
 import { api, InvitationPreview, getToken, setCompanyId, storeTokens } from "@/lib/api";
 import { mapAuthError } from "@/lib/auth-errors";
 import { useTheme } from "@/lib/use-theme";
@@ -28,6 +29,7 @@ export default function AcceptInvitePage() {
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -190,21 +192,32 @@ export default function AcceptInvitePage() {
               </p>
               <form onSubmit={register} className="space-y-3">
                 <div>
-                  <label className="ip-label mb-1 block">Full name (optional)</label>
-                  <input className="ip-input" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={200} />
+                  <label htmlFor="fullName" className="ip-label mb-1 block">Full name (optional)</label>
+                  <input id="fullName" className="ip-input" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={200} />
                 </div>
                 <div>
-                  <label className="ip-label mb-1 block">Password</label>
-                  <input
-                    className="ip-input"
-                    type="password"
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
+                  <label htmlFor="password" className="ip-label mb-1 block">Password</label>
+                  <div className="relative">
+                    <input
+                      id="password"
+                      className="ip-input pr-9"
+                      type={showPassword ? "text" : "password"}
+                      placeholder="••••••••"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      minLength={8}
+                      maxLength={128}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-ip-ink-3 hover:text-ip-ink-2"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                   <p className="mt-1 text-[11px] text-ip-ink-3">At least 8 characters.</p>
                 </div>
                 {error && <ErrorNote message={error} />}
