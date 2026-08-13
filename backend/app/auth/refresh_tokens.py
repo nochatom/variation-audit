@@ -96,7 +96,8 @@ def rotate(session: Session, raw_token: str) -> tuple[str, uuid.UUID]:
     token_id, secret = decoded
 
     row = session.get(RefreshToken, token_id)
-    if row is None or row.token_hash != _hash(secret):
+    # Use secrets.compare_digest to prevent timing attacks on hash validation
+    if row is None or not secrets.compare_digest(row.token_hash, _hash(secret)):
         raise RefreshTokenError("unknown refresh token")
 
     if row.revoked_at is not None:
@@ -148,7 +149,8 @@ def revoke(session: Session, raw_token: str) -> bool:
         return False
     token_id, secret = decoded
     row = session.get(RefreshToken, token_id)
-    if row is None or row.token_hash != _hash(secret) or row.revoked_at is not None:
+    # Use secrets.compare_digest to prevent timing attacks on hash validation
+    if row is None or not secrets.compare_digest(row.token_hash, _hash(secret)) or row.revoked_at is not None:
         return False
     row.revoked_at = _now()
     session.commit()

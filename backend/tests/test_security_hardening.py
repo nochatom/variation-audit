@@ -274,3 +274,87 @@ def test_jwt_secret_strength_validation(monkeypatch):
     assert settings.jwt_secret == "this-is-a-strong-jwt-secret-key-32-chars-long"
 
     get_settings.cache_clear()
+
+
+# --------------------------------------------------------------------------
+# Constant-time token/hash verification (secrets.compare_digest)
+# --------------------------------------------------------------------------
+def test_constant_time_token_validation_with_fakes():
+    from datetime import timedelta
+    import secrets
+    from app.auth import refresh_tokens
+    from app.services import invitations
+    from app.services import password_reset
+    from app.models import RefreshToken, Invitation, PasswordResetToken, User
+    from tests.fakes import FakeSession, FakeResult
+
+    # 1. Test RefreshToken verification (secrets.compare_digest)
+    user_id = uuid.uuid4()
+    secret = secrets.token_urlsafe(32)
+    token_id = uuid.uuid4()
+    row = RefreshToken(
+        id=token_id,
+        user_id=user_id,
+        token_hash=refresh_tokens._hash(secret),
+        expires_at=refresh_tokens._now() + timedelta(days=1),
+    )
+
+    # Valid token
+    session_valid = FakeSession(get_obj=row)
+    assert refresh_tokens.revoke(session_valid, refresh_tokens._encode(token_id, secret)) is True
+
+    # Invalid secret
+    session_invalid = FakeSession(get_obj=row)
+    assert refresh_tokens.revoke(session_invalid, refresh_tokens._encode(token_id, "wrongsecret")) is False
+
+    # 2. Test Invitation verification
+    inv_id = uuid.uuid4()
+    co_id = uuid.uuid4()
+    inv_secret = secrets.token_urlsafe(32)
+    inv_row = Invitation(
+        id=inv_id,
+        company_id=co_id,
+        email="test@example.com",
+        role=MembershipRole.member,
+        token_hash=invitations._hash(inv_secret),
+        expires_at=invitations._now() + timedelta(days=1),
+    )
+
+    # Valid token
+    session_inv_valid = FakeSession(get_obj=inv_row)
+    found = invitations.get_invitation_by_token(session_inv_valid, invitations._encode(inv_id, inv_secret))
+    assert found.id == inv_id
+
+    # Invalid token
+    session_inv_invalid = FakeSession(get_obj=inv_row)
+    with pytest.raises(invitations.InvalidToken):
+        invitations.get_invitation_by_token(session_inv_invalid, invitations._encode(inv_id, "wrongsecret"))
+
+    # 3. Test PasswordResetToken verification
+    reset_id = uuid.uuid4()
+    reset_secret = secrets.token_urlsafe(32)
+    reset_row = PasswordResetToken(
+        id=reset_id,
+        user_id=user_id,
+        token_hash=password_reset._hash(reset_secret),
+        expires_at=password_reset._now() + timedelta(minutes=60),
+    )
+    user_row = User(id=user_id, email="test@example.com", password_hash="hash")
+
+    class _DoubleGetSession(FakeSession):
+        def get(self, cls, _pk):
+            if cls == PasswordResetToken:
+                return reset_row
+            if cls == User:
+                return user_row
+            return None
+
+    session_reset_valid = _DoubleGetSession()
+    # Valid token resets password successfully
+    password_reset.reset_password(session_reset_valid, raw_token=password_reset._encode(reset_id, reset_secret), new_password="newpassword123")
+    assert reset_row.used_at is not None
+
+    # Invalid token raises ResetTokenError
+    session_reset_invalid = _DoubleGetSession()
+    with pytest.raises(password_reset.ResetTokenError, match="unknown reset token"):
+        password_reset.reset_password(session_reset_invalid, raw_token=password_reset._encode(reset_id, "wrongsecret"), new_password="newpassword123")

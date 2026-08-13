@@ -212,7 +212,8 @@ def get_invitation_by_token(session: Session, raw_token: str) -> Invitation:
         raise InvalidToken("malformed invitation token")
     inv_id, secret = decoded
     inv = session.get(Invitation, inv_id)
-    if inv is None or inv.token_hash != _hash(secret):
+    # Use secrets.compare_digest to prevent timing attacks on hash validation
+    if inv is None or not secrets.compare_digest(inv.token_hash, _hash(secret)):
         raise InvalidToken("unknown invitation token")
     st = status_of(inv)
     if st == "accepted":
