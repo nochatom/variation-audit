@@ -16,3 +16,8 @@ This journal contains only critical, unique security learnings from maintaining 
 **Vulnerability:** User enumeration via login timing attacks. If login queries for invalid/inactive/passwordless users return instantly while valid password-based login spends 90ms on bcrypt hashing, an attacker can determine registered emails.
 **Learning:** Returning early on missing, inactive, or passwordless users skips the expensive cryptographic verification, making login timing highly diagnostic of user existence.
 **Prevention:** Execute a dummy bcrypt verification against a pre-computed valid cost-10 hash whenever the user lookup fails, the user is inactive, or has no password hash, ensuring constant-time authentication across all branches.
+
+## 2026-11-13 - [FastAPI Path Parameter Rate-Limiting & Dependency Bypassing]
+**Vulnerability:** The sensitive onboarding invitation acceptance endpoint (`/invitations/{token}/accept`) was completely unprotected by rate limiting, exposing it to brute force/token guessing.
+**Learning:** Adding SlowAPI's `@limiter.limit` decorator on routes with dynamic path parameters presents two pitfalls: (1) FastAPI dependencies run before the rate limiter middleware, so unauthenticated requests failing dependency checks bypass the limit tracker (requiring `app.dependency_overrides` mock in tests), and (2) SlowAPI keys limits by the request path, meaning using dynamic token parameters (e.g. random UUIDs) in test loops generates unique paths that bypass the limit counter.
+**Prevention:** Always rate-limit sensitive onboarding/auth endpoints, mock dependencies during security test setups, and use static path parameter strings when testing rate limiters to guarantee the same limit counter is accumulated.
