@@ -182,6 +182,26 @@ def test_logout_endpoint_is_rate_limited():
     limiter.reset()
 
 
+def test_accept_invitation_endpoint_is_rate_limited():
+    from app.rate_limit import limiter
+
+    user = User(id=uuid.uuid4(), email="invitee@firm.com", password_hash="x", is_active=True)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db] = lambda: FakeSession()
+
+    try:
+        limiter.reset()
+        client = TestClient(app)
+        statuses = []
+        for _ in range(15):
+            resp = client.post("/invitations/some-fixed-token-here/accept")
+            statuses.append(resp.status_code)
+        assert 429 in statuses, f"expected a 429 among {statuses} — accept_invitation has no rate limit?"
+    finally:
+        app.dependency_overrides.clear()
+        limiter.reset()
+
+
 # --------------------------------------------------------------------------
 # Cross-tenant IDOR — independent proof, not just manual review
 # --------------------------------------------------------------------------
