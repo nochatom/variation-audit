@@ -72,3 +72,89 @@ test.describe("pricing page", () => {
     await expect(page.getByText(/\/ year/i).first()).toBeVisible();
   });
 });
+
+test.describe("accept-invite page", () => {
+  test("renders registration form with input-label pairing and password visibility toggle", async ({ page }) => {
+    // Also handle preflights for CORS (registered first, so lower priority)
+    await page.route(/localhost:8000/, async (route) => {
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+            "Access-Control-Allow-Headers": "*",
+          },
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+            "Access-Control-Allow-Headers": "*",
+          },
+          body: JSON.stringify({}),
+        });
+      }
+    });
+
+    // Mock the backend API for invitation preview (registered last, so higher priority)
+    await page.route(/\/invitations\/mock-token$/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+          "Access-Control-Allow-Headers": "*",
+        },
+        body: JSON.stringify({
+          email: "newuser@company.com.au",
+          org_name: "Mock Enterprise",
+          role: "member",
+          account_exists: false, // forces the 'register' stage form
+        }),
+      });
+    });
+
+    await page.goto("/accept-invite/mock-token");
+
+    // Wait for stage to transition to "register"
+    await expect(page.getByRole("heading", { name: "Join Mock Enterprise" })).toBeVisible();
+
+    // Verify labels are present and pair with inputs
+    const fullNameLabel = page.getByText("Full name (optional)", { exact: true });
+    await expect(fullNameLabel).toBeVisible();
+    const fullNameInput = page.locator("#fullName");
+    await expect(fullNameInput).toBeVisible();
+
+    const passwordLabel = page.getByText("Password", { exact: true });
+    await expect(passwordLabel).toBeVisible();
+    const passwordInput = page.locator("#password");
+    await expect(passwordInput).toBeVisible();
+
+    // Clicking the "Full name" label should focus the corresponding input
+    await fullNameLabel.click();
+    await expect(fullNameInput).toBeFocused();
+
+    // Clicking the "Password" label should focus the password input
+    await passwordLabel.click();
+    await expect(passwordInput).toBeFocused();
+
+    // Verify Show/Hide password toggle behavior
+    const toggleButton = page.getByRole("button", { name: "Show password" });
+    await expect(toggleButton).toBeVisible();
+    await expect(passwordInput).toHaveAttribute("type", "password");
+
+    // Toggle to show password
+    await toggleButton.click();
+    await expect(passwordInput).toHaveAttribute("type", "text");
+    await expect(page.getByRole("button", { name: "Hide password" })).toBeVisible();
+
+    // Toggle back to hide password
+    await page.getByRole("button", { name: "Hide password" }).click();
+    await expect(passwordInput).toHaveAttribute("type", "password");
+  });
+});
