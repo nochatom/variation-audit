@@ -16,3 +16,8 @@ This journal contains only critical, unique security learnings from maintaining 
 **Vulnerability:** User enumeration via login timing attacks. If login queries for invalid/inactive/passwordless users return instantly while valid password-based login spends 90ms on bcrypt hashing, an attacker can determine registered emails.
 **Learning:** Returning early on missing, inactive, or passwordless users skips the expensive cryptographic verification, making login timing highly diagnostic of user existence.
 **Prevention:** Execute a dummy bcrypt verification against a pre-computed valid cost-10 hash whenever the user lookup fails, the user is inactive, or has no password hash, ensuring constant-time authentication across all branches.
+
+## 2026-11-20 - [Constant-Time Opaque Token Hash Verification]
+**Vulnerability:** Timing side-channel attacks on opaque token verification. When validating tokens (refresh, invitation, or password reset tokens), standard string equality operators fail-early on mismatch, leaking character match length and timing diagnostic data.
+**Learning:** Opaque tokens are structured as `{id}.{secret}` for O(1) database lookup, storing SHA-256 hashes of the secrets. While hashing prevents credential theft from DB leaks, comparing SHA-256 digests with `!=` or `==` still introduces a timing attack vector where matching prefixes of hashes can be leaked character by character.
+**Prevention:** Use `secrets.compare_digest` when verifying the stored token hash against the incoming token's computed SHA-256 hash to achieve timing parity across all inputs.
