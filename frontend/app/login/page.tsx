@@ -12,12 +12,22 @@ import { ErrorNote } from "@/components/ui";
 import { LogoMark } from "@/components/ui/Logo";
 import { Wordmark } from "@/components/ui/Wordmark";
 
-// Only ever follow a same-site relative path (never a scheme or "//host"
-// prefix) — the redirect param is attacker-controllable query input, so an
-// open redirect must be structurally impossible here, not just unlikely.
-function safeRedirect(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/app/dashboard";
-  return raw;
+// Only ever follow a same-site relative path (never a scheme, "//host"
+// or "/\" prefix) — the redirect param is attacker-controllable query input,
+// so an open redirect must be structurally impossible here.
+export function safeRedirect(raw: string | null, fallback = "/app/dashboard"): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(raw, "http://localhost");
+    if (parsed.origin !== "http://localhost") {
+      return fallback;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
 }
 
 export default function LoginPage() {
