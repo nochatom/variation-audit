@@ -190,12 +190,13 @@ export default function AcceptInvitePage() {
               </p>
               <form onSubmit={register} className="space-y-3">
                 <div>
-                  <label className="ip-label mb-1 block">Full name (optional)</label>
-                  <input className="ip-input" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={200} />
+                  <label htmlFor="full-name" className="ip-label mb-1 block">Full name (optional)</label>
+                  <input id="full-name" className="ip-input" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={200} />
                 </div>
                 <div>
-                  <label className="ip-label mb-1 block">Password</label>
+                  <label htmlFor="invite-password" className="ip-label mb-1 block">Password</label>
                   <input
+                    id="invite-password"
                     className="ip-input"
                     type="password"
                     placeholder="••••••••"
