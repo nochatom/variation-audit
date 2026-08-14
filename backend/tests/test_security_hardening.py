@@ -274,3 +274,66 @@ def test_jwt_secret_strength_validation(monkeypatch):
     assert settings.jwt_secret == "this-is-a-strong-jwt-secret-key-32-chars-long"
 
     get_settings.cache_clear()
+
+
+def test_opaque_token_hash_constant_time_comparison(monkeypatch):
+    """Ensure opaque token verification uses secrets.compare_digest for constant-time equality."""
+    import secrets
+    from unittest.mock import MagicMock
+    from app.auth import refresh_tokens
+    from app.services import password_reset, invitations
+    from app.models import RefreshToken, PasswordResetToken, Invitation
+    from datetime import datetime, timedelta, timezone
+
+    # Spy on secrets.compare_digest
+    called = []
+    real_compare = secrets.compare_digest
+
+    def spy_compare(a, b):
+        called.append((a, b))
+        return real_compare(a, b)
+
+    monkeypatch.setattr(secrets, "compare_digest", spy_compare)
+
+    uid = uuid.uuid4()
+    secret = "testsecret12345678901234567890123"
+    token_hash = refresh_tokens._hash(secret)
+
+    # 1. Refresh token rotate check
+    rt = RefreshToken(id=uuid.uuid4(), user_id=uid, token_hash=token_hash,
+                      expires_at=datetime.now(timezone.utc) + timedelta(days=1), revoked_at=None)
+    session = FakeSession(get_obj=rt)
+
+    raw_token = refresh_tokens._encode(rt.id, secret)
+    refresh_tokens.rotate(session, raw_token)
+    assert len(called) >= 1
+    assert called[-1] == (token_hash, token_hash)
+
+    # 2. Reset password check
+    pr = PasswordResetToken(id=uuid.uuid4(), user_id=uid, token_hash=token_hash,
+                            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15), used_at=None)
+    user = User(id=uid, email="user@example.com", password_hash="old_hash")
+
+    class MultiGetFakeSession(FakeSession):
+        def get(self, cls, pk):
+            if cls == PasswordResetToken:
+                return pr
+            if cls == User:
+                return user
+            return None
+
+    session_reset = MultiGetFakeSession()
+    raw_reset = password_reset._encode(pr.id, secret)
+    password_reset.reset_password(session_reset, raw_token=raw_reset, new_password="newpassword123")
+    assert called[-1] == (token_hash, token_hash)
+
+    # 3. Invitation check
+    inv = Invitation(id=uuid.uuid4(), company_id=uuid.uuid4(), email="invitee@example.com",
+                     token_hash=token_hash, expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+                     accepted_at=None, revoked_at=None)
+    session_inv = FakeSession(get_obj=inv)
+
+    raw_inv = invitations._encode(inv.id, secret)
+    res_inv = invitations.get_invitation_by_token(session_inv, raw_inv)
+    assert res_inv == inv
+    assert called[-1] == (token_hash, token_hash)
