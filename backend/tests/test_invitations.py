@@ -532,6 +532,27 @@ def test_accept_invitation_endpoint_success():
     assert body["company_id"] == str(row.company_id)
 
 
+def test_accept_invitation_endpoint_rate_limited():
+    """Verify rate limiter is wired and accepts request/response parameters."""
+    from app.rate_limit import limiter
+
+    limiter.reset()
+    try:
+        row, raw = _fixture_invitation(email="invitee@firm.com")
+        user = _user("invitee@firm.com")
+        session = FakeSession(get_obj=row, results=[FakeResult(scalar=None) for _ in range(6)])
+        client = _client(session, user)
+
+        # 5 per 1 minute AUTH_RATE_LIMIT
+        responses = [client.post(f"/invitations/static-token/accept") for _ in range(6)]
+        statuses = [r.status_code for r in responses]
+        assert statuses[:5] == [404, 404, 404, 404, 404]
+        assert statuses[5] == 429
+        assert "retry-after" in responses[5].headers
+    finally:
+        limiter.reset()
+
+
 def test_register_via_invitation_endpoint_success():
     row, raw = _fixture_invitation(email="newuser@firm.com")
     session = FakeSession(get_obj=row, results=[FakeResult(scalar=None)])
