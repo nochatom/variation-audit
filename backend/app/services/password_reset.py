@@ -87,7 +87,8 @@ def reset_password(session: Session, *, raw_token: str, new_password: str) -> Us
     token_id, secret = decoded
 
     row = session.get(PasswordResetToken, token_id)
-    if row is None or row.token_hash != _hash(secret):
+    # Use constant-time comparison to protect against timing attacks on token hashes
+    if row is None or not secrets.compare_digest(row.token_hash, _hash(secret)):
         raise ResetTokenError("unknown reset token")
     if row.used_at is not None:
         raise ResetTokenError("reset token already used")
