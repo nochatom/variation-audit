@@ -274,3 +274,68 @@ def test_jwt_secret_strength_validation(monkeypatch):
     assert settings.jwt_secret == "this-is-a-strong-jwt-secret-key-32-chars-long"
 
     get_settings.cache_clear()
+
+
+def test_constant_time_comparison_used_for_tokens(monkeypatch):
+    """Ensure secrets.compare_digest is called during token hash verification
+    to guard against timing attacks."""
+    import secrets
+    from datetime import datetime, timedelta, timezone
+    from app.auth import refresh_tokens
+    from app.services import password_reset, invitations
+    from app.models import RefreshToken, PasswordResetToken, Invitation, MembershipRole
+    from tests.fakes import FakeSession
+
+    compare_calls = []
+    orig_compare = secrets.compare_digest
+
+    def spy_compare(a, b):
+        compare_calls.append((a, b))
+        return orig_compare(a, b)
+
+    monkeypatch.setattr(secrets, "compare_digest", spy_compare)
+
+    # 1. Refresh Token rotate
+    token_id = uuid.uuid4()
+    secret = secrets.token_urlsafe(32)
+    row = RefreshToken(
+        id=token_id,
+        user_id=uuid.uuid4(),
+        token_hash=refresh_tokens._hash(secret),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    session = FakeSession(get_obj=row)
+    raw_token = refresh_tokens._encode(token_id, secret)
+    refresh_tokens.rotate(session, raw_token)
+    assert len(compare_calls) >= 1
+
+    # 2. Reset Token
+    compare_calls.clear()
+    reset_row = PasswordResetToken(
+        id=token_id,
+        user_id=uuid.uuid4(),
+        token_hash=password_reset._hash(secret),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    user_row = User(id=reset_row.user_id, email="reset@example.com", password_hash="hash", is_active=True)
+
+    session2 = FakeSession()
+    session2.get = lambda model, pk: reset_row if model == PasswordResetToken else user_row
+    raw_reset = password_reset._encode(token_id, secret)
+    password_reset.reset_password(session2, raw_token=raw_reset, new_password="NewPassword123!")
+    assert len(compare_calls) >= 1
+
+    # 3. Invitation Token
+    compare_calls.clear()
+    inv_row = Invitation(
+        id=token_id,
+        company_id=uuid.uuid4(),
+        email="invitee@example.com",
+        role=MembershipRole.member,
+        token_hash=invitations._hash(secret),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+    )
+    session3 = FakeSession(get_obj=inv_row)
+    raw_inv = invitations._encode(token_id, secret)
+    invitations.get_invitation_by_token(session3, raw_inv)
+    assert len(compare_calls) >= 1
