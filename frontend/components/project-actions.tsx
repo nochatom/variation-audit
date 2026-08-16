@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 /**
  * Per-project "⋮ More" menu — the single entry point for the project
@@ -25,6 +25,17 @@ export function ProjectActionsMenu({
 }) {
   const [open, setOpen] = useState(false);
   const archived = !!project.archived_at;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
 
   // Stops every click inside the menu (trigger + items) from bubbling to an
   // ancestor <Link> (project list cards are entire-card links).
@@ -101,10 +112,27 @@ export function DeleteProjectModal({ projectName, busy, onCancel, onConfirm }: {
 }) {
   const [typed, setTyped] = useState("");
   const match = typed.trim() === projectName;
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onCancel]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ip-navy/40 px-4" onClick={onCancel}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ip-navy/40 px-4"
+      onClick={onCancel}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-project-title"
+    >
       <div className="ip-card-lg w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-lg font-bold text-ip-risk">Permanently delete project?</h3>
+        <h3 id="delete-project-title" className="text-lg font-bold text-ip-risk">Permanently delete project?</h3>
         <p className="mt-2 text-[13px] leading-relaxed text-ip-ink-2">
           This deletes <span className="font-semibold text-ip-ink">{projectName}</span> and every
           document, analysis job, variation, evidence record and comment in it.{" "}
